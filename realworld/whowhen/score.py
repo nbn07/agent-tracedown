@@ -35,7 +35,8 @@ Pred = List[Tuple[str, int]]  # ranked (agent, step)
 
 import threading
 
-JUDGE = {"fn": None, "cache": {}, "path": None, "key": "", "lock": threading.Lock()}
+JUDGE = {"fn": None, "cache": {}, "path": None, "key": "", "lock": threading.Lock(),
+         "offline": False, "asked": set(), "missing": set(), "only_judge": False}
 
 
 def _judge_for(case):
@@ -47,6 +48,12 @@ def _judge_for(case):
     def call(prompt: str) -> str:
         if "who caused the failure" in prompt:  # fault verdict: not scored here
             return "{}"
+        with JUDGE["lock"]:
+            JUDGE["asked"].add(key)
+        if key not in JUDGE["cache"] and JUDGE["offline"]:  # --offline: never call the model
+            with JUDGE["lock"]:
+                JUDGE["missing"].add(key)
+            return ""
         if key not in JUDGE["cache"]:
             for attempt in range(5):
                 try:
@@ -75,13 +82,24 @@ def tracedown_judged(case) -> Pred:
     return _tracedown(case, _judge_for(case))
 
 
-def _tracedown(case, judge) -> Pred:
+def _report(case, judge) -> Dict[str, Any]:
     from tracedown_server.rca import analyze
     b = case["bundle"]
+    return analyze(b["spans"], b["blobs"], judge=judge)
+
+
+def _tracedown(case, judge) -> Pred:
+    return _to_pred(case, _report(case, judge), only_judge=judge is not None and JUDGE["only_judge"])
+
+
+def _to_pred(case, rep, only_judge: bool = False) -> Pred:
+    """Ranked (agent, step) predictions. ``only_judge`` (judge-alone mode): the judge's answer only."""
+    b = case["bundle"]
     by_id = {s["span_id"]: s for s in b["spans"]}
-    rep = analyze(b["spans"], b["blobs"], judge=judge)
     out: Pred = []
     for f in rep["findings"]:
+        if only_judge and f["detector"] != "llm_judge":
+            continue
         s = by_id.get(f["span_id"])
         if s is None or "tdn.ww.index" not in s["attributes"]:
             continue
@@ -91,6 +109,8 @@ def _tracedown(case, judge) -> Pred:
             agent = case["roles"][idx]
         if (agent, idx) not in out:
             out.append((agent, idx))
+    if only_judge:
+        return out[:1] or [("", -1)]  # no usable answer counts as wrong
     return out or last_step(case)
 
 
@@ -155,6 +175,49 @@ def score(cases, system) -> Dict[str, float]:
     return {"agent": 100 * a / n, "step": 100 * s1 / n, "step@3": 100 * s3 / n, "agent+step": 100 * both / n}
 
 
+CSV_FIELDS = ["setting", "subset", "ground_truth", "case_id", "system", "label_agent", "label_step", "n_steps",
+              "pred_agent", "pred_step", "top3_steps", "agent_ok", "step_ok", "step3_ok", "rules_top3_steps",
+              "rules_best_score", "judge_asked", "judge_answered", "judge_step", "judge_agent", "judge_category",
+              "judge_confidence"]
+
+
+def csv_rows(cases, setting: str, subset: str, gt: bool) -> List[Dict[str, Any]]:
+    """One row per (case, system): what the paired tests and error buckets need."""
+    from tracedown_server.rca.judge import parse
+    rows = []
+    for c in cases:
+        rules_rep = _report(c, None)
+        rules_pred = _to_pred(c, rules_rep)
+        best = rules_rep["findings"][0]["score"] if rules_rep["findings"] else 0.0
+        for name, fn in SYSTEMS.items():
+            judged = fn is tracedown_judged
+            jinfo = {}
+            if judged:
+                key = f"{JUDGE['key']}:{c.get('case_id', c.get('id'))}"
+                rep = _report(c, _judge_for(c))
+                pred = _to_pred(c, rep, only_judge=JUDGE["only_judge"])
+                ans = parse(JUDGE["cache"].get(key, "")) if key in JUDGE["asked"] else None
+                jf = next((f for f in rep["findings"] if f["detector"] == "llm_judge" and f["confidence"] > 0), None)
+                jinfo = {"judge_asked": int(key in JUDGE["asked"]), "judge_answered": int(ans is not None),
+                         "judge_step": jf["step"] if jf else "", "judge_category": ans["category"] if ans else "",
+                         "judge_confidence": ans["confidence"] if ans else ""}
+                if jf is not None:  # the judge's finding mapped to Who&When (agent, index), as scored
+                    jp = _to_pred(c, rep, only_judge=True)
+                    jinfo["judge_step"], jinfo["judge_agent"] = jp[0][1], jp[0][0]
+            else:
+                pred = rules_pred if fn is tracedown else fn(c)
+            rows.append(dict({
+                "setting": setting if judged else "S0" if fn is tracedown else "S1", "subset": subset,
+                "ground_truth": int(gt), "case_id": c.get("case_id", c.get("id")), "system": name,
+                "label_agent": c["mistake_agent"], "label_step": c["mistake_step"], "n_steps": c["n_steps"],
+                "pred_agent": pred[0][0], "pred_step": pred[0][1], "top3_steps": ";".join(str(x[1]) for x in pred[:3]),
+                "agent_ok": int(pred[0][0] == c["mistake_agent"]), "step_ok": int(pred[0][1] == c["mistake_step"]),
+                "step3_ok": int(c["mistake_step"] in [x[1] for x in pred[:3]]),
+                "rules_top3_steps": ";".join(str(x[1]) for x in rules_pred[:3]), "rules_best_score": best,
+            }, **jinfo))
+    return rows
+
+
 def random_expected(cases) -> Dict[str, float]:
     n = len(cases)
     return {"agent": 100 * sum(1 / max(1, len(c["agents"])) for c in cases) / n,
@@ -166,13 +229,40 @@ def main() -> None:
     ap.add_argument("--json")
     ap.add_argument("--judge", help="add the LLM judge, e.g. anthropic:claude-haiku-5-5 (answers are cached)")
     ap.add_argument("--workers", type=int, default=8)
+    # Paper A settings (docs: realworld/whowhen/PAPER-A.md)
+    ap.add_argument("--mode", choices=["gate", "alone", "rerank"], default="gate",
+                    help="gate: ask when the best rule score is below --weak; alone: judge without the rules' "
+                         "candidates; rerank: judge picks one of the rules' top three")
+    ap.add_argument("--weak", type=float, help="gate threshold (default 0.8; 0 = never ask, 1.01 = always ask)")
+    ap.add_argument("--run", type=int, default=1, help="independent repeat number; runs >1 never reuse saved answers")
+    ap.add_argument("--setting", help="label written to the CSV, e.g. S5 (default: built from mode/weak/run)")
+    ap.add_argument("--nogt-only", action="store_true", help="skip the 'with ground truth' sets (halves the cost)")
+    ap.add_argument("--offline", action="store_true",
+                    help="never call the model: use saved answers only and report how many calls are missing")
+    ap.add_argument("--csv", help="write one row per (case, system) for the paired tests")
     a = ap.parse_args()
+    os.environ["TDN_JUDGE_MODE"] = a.mode
+    if a.weak is not None:
+        os.environ["TDN_JUDGE_WEAK"] = str(a.weak)
+    JUDGE["offline"], JUDGE["only_judge"] = a.offline, a.mode == "alone"
+    tag = "" if (a.mode == "gate" and a.run == 1) else f"-{a.mode}-run{a.run}"
+    w = 0.8 if a.weak is None else a.weak
+    setting = a.setting or {"alone": "S2", "rerank": "S6"}.get(a.mode) or (
+        "S5" if w > 1 else {0.8: "S3", 0.9: "S4"}.get(w, f"gate{w:g}"))
+    if a.run > 1:
+        setting += f"-run{a.run}"
+    all_rows: List[Dict[str, Any]] = []
     if a.judge:
         from tracedown_server.rca.judge import from_spec
         JUDGE["fn"] = from_spec(a.judge)
-        JUDGE["path"] = os.path.join(ROOT, "realworld", "data", "judge-cache-whowhen-" + a.judge.replace(":", "_") + ".jsonl")
+        os.makedirs(os.path.join(ROOT, "realworld", "data"), exist_ok=True)
+        JUDGE["path"] = os.path.join(ROOT, "realworld", "data",
+                                     "judge-cache-whowhen-" + a.judge.replace(":", "_") + tag + ".jsonl")
+        os.environ.setdefault("TDN_JUDGE_LOG", os.path.join(
+            ROOT, "realworld", "data", "judge-calls-whowhen-" + a.judge.replace(":", "_") + tag + ".jsonl"))
         shipped = os.path.join(HERE, "judge-answers-" + a.judge.split(":", 1)[-1].replace("claude-", "") + ".jsonl")
-        for path in (shipped, JUDGE["path"]):  # answers saved in the repo, then local ones
+        # Saved answers were made with the gate prompt in run 1; other modes and repeats start empty.
+        for path in ((shipped,) if not tag else ()) + (JUDGE["path"],):
             if os.path.exists(path):
                 for line in open(path):
                     d = json.loads(line)
@@ -180,7 +270,7 @@ def main() -> None:
         SYSTEMS[f"Tracedown + judge ({a.judge})"] = tracedown_judged
     results = {}
     for subset, name in (("algorithm", "Algorithm-Generated"), ("hand", "Hand-Crafted")):
-        for gt in (True, False):
+        for gt in ((False,) if a.nogt_only else (True, False)):
             path = os.path.join(ROOT, "realworld", "data", f"whowhen-{subset}{'-gt' if gt else ''}.jsonl")
             cases = [json.loads(line) for line in open(path)]
             if a.judge:  # fill the cache in parallel, then score sequentially
@@ -200,8 +290,21 @@ def main() -> None:
                 print(f"  {k:<40}{v['agent']:>7.1f}%{v['step']:>7.1f}%{v['step@3']:>7.1f}%")
             for k, (ag, st) in PAPER[(subset, gt)].items():
                 print(f"  {'paper, GPT-4o: ' + k:<40}{ag:>7.1f}%{st:>7.1f}%{'—':>8}")
+            if a.csv:
+                all_rows += csv_rows(cases, setting, subset, gt)
+    if a.judge:
+        print(f"\njudge asked on {len(JUDGE['asked'])} logs; "
+              + (f"{len(JUDGE['missing'])} answers missing (--offline: no calls made)" if a.offline
+                 else f"answers cached in {JUDGE['path']}"))
     if a.json:
         json.dump(results, open(a.json, "w"), indent=2)
+    if a.csv:
+        import csv
+        with open(a.csv, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+            w.writeheader()
+            w.writerows(all_rows)
+        print(f"wrote {len(all_rows)} rows to {a.csv}")
 
 
 if __name__ == "__main__":

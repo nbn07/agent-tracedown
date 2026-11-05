@@ -88,18 +88,18 @@ def reference_label(calls: List[Dict[str, Any]], expected: List[Dict[str, Any]],
         if not is_write(c["name"]):
             continue
         hit = next((i for i, a in enumerate(remaining)
-                    if a["name"] == c["name"] and canonical(a.get("kwargs", {})) == canonical(c["args"])), None)
+                    if a["name"] == c["name"] and canonical(a.get('kwargs', {})) == canonical(c["args"])), None)
         if hit is not None:
             remaining.pop(hit)
             continue
         cat = "used_wrong_tool_argument" if any(a["name"] == c["name"] for a in remaining) else "called_wrong_tool"
         return {"category": cat, "call_id": c["call_id"], "tool": c["name"],
-                "detail": f"{c['name']}({canonical(c["args"])})",
-                "expected": [f"{a['name']}({canonical(a.get("kwargs", {}))})" for a in remaining]}
+                "detail": f"{c['name']}({canonical(c['args'])})",
+                "expected": [f"{a['name']}({canonical(a.get('kwargs', {}))})" for a in remaining]}
     if remaining:
         return {"category": "goal_partially_completed", "call_id": None,
                 "detail": "missing: " + "; ".join(a["name"] for a in remaining),
-                "expected": [f"{a['name']}({canonical(a.get("kwargs", {}))})" for a in remaining]}
+                "expected": [f"{a['name']}({canonical(a.get('kwargs', {}))})" for a in remaining]}
     info = (reward_info or {}).get("info") or {}
     return {"category": "missing_output", "call_id": "__final__",
             "detail": f"all actions matched; r_outputs={info.get('r_outputs')}", "expected": []}
