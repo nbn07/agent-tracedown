@@ -32,6 +32,21 @@ On 499 failed τ-bench customer-service runs (held-out test split, labels derive
 
 Tracedown's first guess ties the simple rule. Before a fix found on the development split, it lost 68% to 74%. A second AI's check of the labels agreed with them only about half the time, so treat these numbers as approximate. The protocol and every change are in [LABELING.md](https://github.com/nbn07/agent-tracedown/blob/main/realworld/LABELING.md).
 
+The judge does not help here. In the [judge-gate study](https://arxiv.org/abs/2612.08485), rules alone got 73.6% of the 383 test runs right on the first guess, and all five runs with the judge scored lower (68.9% to 73.1%). On τ-bench the rule score is low on almost every run, so the default gate asks the judge nearly every time (380 of 383 runs) without gaining anything.
+
+## When the judge helps
+
+The same study compared nine rules for when to ask the judge. What it found, in short:
+
+- **Asking only when the rules are unsure (the default, rule score below 0.8)** doubles first-guess accuracy on Who&When's algorithm-generated runs (21.4% to 42.9%) at 0.52 judge calls per run, but helps hand-crafted runs much less (19.0% to 24.1%).
+- **Asking on every run** adds 2.4 to 4.0 points for 1.9 times the calls, which was not significant.
+- **Thresholds from 0.7 to 0.9** pick almost the same runs, so the exact value matters little.
+- **Where the judge helps** is in short logs and at one rule score (0.50). The two overlap, so the study cannot say which one matters.
+- **On TraceElephant** (106 runs) the gate lifts first-guess accuracy from 8.5% to 24.9%, but not measurably on its SWE-Agent runs.
+- **Long logs are cut**: the judge reads only the first 120 steps, and 20 of the 58 hand-crafted Who&When logs are longer than that.
+
+Before you rely on the judge for your own agents, label a few dozen of your failed runs and score rules-only against rules-plus-judge on them. A gate that works on one benchmark may be tracking log length rather than the rule score, and it may not carry over. The saved answers and scripts behind these numbers are in the [replication package](https://doi.org/10.5281/zenodo.24850941).
+
 ## Help make these numbers better
 
 If Tracedown blames the wrong step on one of your runs, please [report it](https://github.com/nbn07/agent-tracedown/issues/new?template=wrong-diagnosis.yml). Every report becomes a test case for later versions.
