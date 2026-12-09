@@ -179,6 +179,10 @@ The first guess is wrong more often than it is right, so treat it as the first p
 
 On [τ-bench](realworld/README.md) failures, Tracedown's first guess ties a simple rule ("blame the first database change") at 74%, and its top three contain the right step 81% of the time. It used to lose 68% to 74%; the fix was found on the development split and scored once on the test split. The method and every change after the first scoring are in [LABELING.md](realworld/LABELING.md). The judge's answers are saved in the repository, so re-scoring needs no API key.
 
+### Research
+
+[When Should the Judge Be Asked?](https://arxiv.org/abs/2612.08485) (arXiv preprint) uses Tracedown to test nine rules for when to ask the LLM judge, on Who&When, τ-bench and TraceElephant. Its replication package, with every saved judge answer, is on [Zenodo](https://doi.org/10.5281/zenodo.24850941). To cite Tracedown or the paper, use GitHub's "Cite this repository" button, which reads [CITATION.cff](CITATION.cff).
+
 ## Comparison
 
 Tracedown is a root-cause layer that works alongside your tracing tool, not a replacement for it.

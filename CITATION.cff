@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: "If you use Tracedown in research, please cite the software. If you use its judge-gate results, please cite the paper below."
+title: "Tracedown: a debugger for AI agent failures"
+type: software
+authors:
+  - given-names: "Naveen Babu"
+    family-names: "Narayanan Nair"
+    orcid: "https://orcid.org/0009-0001-1425-498X"
+repository-code: "https://github.com/nbn07/agent-tracedown"
+url: "https://github.com/nbn07/agent-tracedown"
+license: Apache-2.0
+version: "0.6.1"
+keywords:
+  - AI agents
+  - failure attribution
+  - root-cause analysis
+  - LLM-as-a-judge
+  - OpenTelemetry
+preferred-citation:
+  type: article
+  title: "When Should the Judge Be Asked? Gating LLM Judges in Rule-Based Root-Cause Attribution for Agent Failures"
+  authors:
+    - given-names: "Naveen Babu"
+      family-names: "Narayanan Nair"
+      orcid: "https://orcid.org/0009-0001-1425-498X"
+    - given-names: "Navanith Naveen Babu"
+      family-names: "Nair"
+      orcid: "https://orcid.org/0009-0007-4276-4040"
+  year: 2026
+  doi: "10.48550/arXiv.2612.08485"
+  url: "https://arxiv.org/abs/2612.08485"
+  notes: "arXiv preprint."
+references:
+  - type: data
+    title: "Replication package for 'When Should the Judge Be Asked?' (version 4)"
+    authors:
+      - given-names: "Naveen Babu"
+        family-names: "Narayanan Nair"
+      - given-names: "Navanith Naveen Babu"
+        family-names: "Nair"
+    year: 2026
+    doi: "10.5281/zenodo.24850941"
