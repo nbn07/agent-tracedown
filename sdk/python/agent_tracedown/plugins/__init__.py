@@ -44,4 +44,4 @@ def instrument(name: str, target: Any) -> Any:
     return get(name).instrument(target)
 
 
-from . import anthropic_plugin, openai_plugin  # noqa: E402,F401  (self-register)
+from . import anthropic_plugin, google_genai_plugin, openai_plugin  # noqa: E402,F401  (self-register)

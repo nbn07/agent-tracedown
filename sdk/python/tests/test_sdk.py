@@ -157,6 +157,96 @@ def test_openai_plugin_wraps_client(mem):
     assert llm["attributes"]["gen_ai.request.model"] == "gpt-x"
 
 
+def test_google_genai_plugin_wraps_client(mem):
+    class Response:
+        text = "hello there"
+        candidates = []
+        function_calls = None
+
+        class usage_metadata:
+            prompt_token_count = 4
+            candidates_token_count = 3
+
+    class Models:
+        def generate_content(self, **kw):
+            assert kw["contents"] == [{"role": "user", "parts": [{"text": "hi"}]}]
+            return Response()
+
+    class Client:
+        models = Models()
+
+    client = tdn.plugins.instrument("google-genai", Client())
+    with tdn.run("Bot"):
+        out = client.models.generate_content(
+            model="gemini-x", contents=[{"role": "user", "parts": [{"text": "hi"}]}])
+    assert out["text"] == "hello there"
+    llm = next(s for s in mem.spans if s["kind"] == "llm")
+    assert llm["attributes"]["gen_ai.provider.name"] == "gcp.gemini"
+    assert llm["attributes"]["gen_ai.request.model"] == "gemini-x"
+    assert llm["attributes"]["gen_ai.usage.input_tokens"] == 4
+    assert llm["attributes"]["gen_ai.usage.output_tokens"] == 3
+
+
+def test_google_genai_plugin_maps_candidate_and_function_call(mem):
+    class FinishReason:
+        name = "STOP"
+
+    class Candidate:
+        finish_reason = FinishReason()
+
+    class FunctionCall:
+        name = "get_weather"
+        args = {"city": "Paris"}
+
+    class Response:
+        text = None
+        candidates = [Candidate()]
+        function_calls = [FunctionCall()]
+        usage_metadata = None
+
+    class Models:
+        def generate_content(self, **kw):
+            return Response()
+
+    class Client:
+        models = Models()
+
+    client = tdn.plugins.instrument("google-genai", Client())
+    with tdn.run("Bot"):
+        out = client.models.generate_content(model="gemini-x", contents="weather?")
+    assert out["finish_reason"] == "STOP"
+    assert out["tool_calls"] == [{"name": "get_weather", "arguments": {"city": "Paris"}}]
+    assert out["usage"] is None
+
+
+def test_google_genai_plugin_records_system_instruction_and_temperature(mem):
+    seen = {}
+
+    class Response:
+        text = "ok"
+        candidates = []
+        function_calls = None
+        usage_metadata = None
+
+    class Models:
+        def generate_content(self, **kw):
+            seen.update(kw)
+            return Response()
+
+    class Client:
+        models = Models()
+
+    client = tdn.plugins.instrument("google-genai", Client())
+    config = {"temperature": 0.2, "system_instruction": "Be terse."}
+    with tdn.run("Bot"):
+        client.models.generate_content(model="gemini-x", contents="hi", config=config)
+    assert seen["config"] == config
+    llm = next(s for s in mem.spans if s["kind"] == "llm")
+    assert llm["attributes"]["gen_ai.request.temperature"] == 0.2
+    prompt = json.loads(mem.blobs[llm["input_digest"]])
+    assert prompt == {"contents": "hi", "system_instruction": "Be terse."}
+
+
 def test_declare_tools_keeps_side_effects_flag():
     """A tool declared read-only must stay read-only for root-cause analysis."""
     mem = tdn.MemoryExporter()
