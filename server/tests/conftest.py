@@ -61,3 +61,19 @@ def chdb_client():
         yield client
     finally:
         client.close()
+
+
+@pytest.fixture(autouse=True)
+def _reserved_names_never_resolve(monkeypatch):
+    """Names under .test, .example and .invalid never resolve (RFC 2606). Some resolvers answer
+    anyway (a CI runner returned 127.0.0.2), and then the hook URL check, which refuses private
+    and loopback addresses, failed tests that use made-up hosts such as hooks.slack.test."""
+    import socket
+    real = socket.getaddrinfo
+
+    def getaddrinfo(host, *args, **kwargs):
+        if isinstance(host, str) and host.rstrip(".").lower().endswith((".test", ".example", ".invalid")):
+            raise socket.gaierror(socket.EAI_NONAME, "reserved name does not resolve")
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
