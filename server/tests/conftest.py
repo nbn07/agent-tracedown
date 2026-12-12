@@ -61,3 +61,29 @@ def chdb_client():
         yield client
     finally:
         client.close()
+
+
+@pytest.fixture(autouse=True)
+def _host_names_resolve_to_a_public_address(monkeypatch):
+    """Tests never depend on real DNS. Every host name (except localhost) resolves to one public
+    address, so the hook URL check, which refuses private and loopback addresses, gives the same
+    answer on every machine. Without this, CI failed at random when a runner's resolver answered
+    127.0.0.2 for api.github.com, the default GitHub hook host. Nothing connects to the address;
+    hook deliveries go to a test sink. IP literals and localhost still use the real resolver."""
+    import ipaddress
+    import socket
+    real = socket.getaddrinfo
+
+    def is_literal(host):
+        try:
+            ipaddress.ip_address(host)
+            return True
+        except ValueError:
+            return False
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        if isinstance(host, str) and not is_literal(host) and host != "localhost" and not host.endswith(".localhost"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", port or 0))]
+        return real(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
