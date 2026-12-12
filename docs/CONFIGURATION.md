@@ -12,6 +12,9 @@ Every setting is an environment variable prefixed `TDN_`. The same variables wor
 | `TDN_MAX_BODY_MB`, `TDN_MAX_SPANS_PER_REQUEST` | Ingest limits (default 20 MB per request, 10,000 spans per batch) |
 | `TDN_AUTH=required` | Refuse open mode even on a fresh install |
 | `TDN_JUDGE` | Optional LLM judge, e.g. `anthropic:claude-sonnet-5-5` (most accurate on Who&When so far), `anthropic:claude-haiku-5-5` (cheaper) or `openai:gpt-5.4-mini` (uses `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`). For OpenAI-compatible servers such as vLLM or Ollama, also set `OPENAI_BASE_URL` |
+| `TDN_JUDGE_WEAK` | Gate threshold for the judge (default `0.8`): it is asked only when a run failed and the best rule finding scores below this. `0` never asks, `1.01` asks on every failed run. The [judge-gate study](https://arxiv.org/abs/2612.08485) found that any value from 0.7 to 0.9 picks almost the same runs, so the default is a sensible start; see [Benchmarks](benchmarks.md) before changing it |
+| `TDN_JUDGE_MODE` | `gate` (default: rules first, judge when they are unsure), `alone` (judge on every failed run, without the rules' candidates; its answer is the verdict) or `rerank` (judge on every failed run, choosing one of the rules' top three steps). Only `gate` is recommended; the other two exist to reproduce the study |
+| `TDN_JUDGE_LOG` | Path to a file; one JSON line is appended per judge call (provider, model, request id, token counts, latency, SHA-256 of the prompt, never the prompt itself). Use it to measure cost and how often the judge is asked |
 | `TDN_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_REDIRECT_URI`, `_ROLE_MAP`, `_ALLOWED_DOMAINS` | Single sign-on |
 | `TDN_SESSION_SECRET` | Signs SSO session cookies (set it in production) |
 | `TDN_CLICKHOUSE` | ClickHouse URL, or JSON router config for multi-cluster |
