@@ -1,9 +1,33 @@
 """The hook URL check (SSRF guard): which destinations are refused and which pass."""
+import ipaddress
 import socket
 
 import pytest
 
 from tracedown_server.incidents.hooks import check_destination
+
+
+def _fake_dns(monkeypatch, answer):
+    """Make host names resolve to ``answer`` (a list of IPs) or fail (an exception class).
+
+    localhost and IP literals keep using the real resolver: the Postgres test backend (see
+    conftest.py) connects to localhost while this patch is still active during teardown, and a
+    fake answer for it made the services job time out."""
+    real = socket.getaddrinfo
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        try:
+            ipaddress.ip_address(host)
+            literal = True
+        except ValueError:
+            literal = False
+        if literal or host == "localhost":
+            return real(host, port, *args, **kwargs)
+        if isinstance(answer, type):
+            raise answer(socket.EAI_NONAME, "not found")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 0)) for ip in answer]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
 
 
 @pytest.fixture(autouse=True)
@@ -24,23 +48,19 @@ def test_private_and_loopback_addresses_are_refused(url):
 
 
 def test_a_name_that_resolves_to_a_private_address_is_refused(monkeypatch):
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda host, port, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))])
+    _fake_dns(monkeypatch, ["10.0.0.5"])
     with pytest.raises(ValueError, match="non-public"):
         check_destination("https://internal.corp/hook")
 
 
 def test_a_public_address_passes(monkeypatch):
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda host, port, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))])
+    _fake_dns(monkeypatch, ["8.8.8.8"])
     check_destination("https://hooks.example-corp.com/hook")
 
 
 def test_a_name_that_does_not_resolve_passes_for_now(monkeypatch):
     """It is checked again at send time."""
-    def unresolvable(host, port, **kw):
-        raise socket.gaierror(socket.EAI_NONAME, "not found")
-    monkeypatch.setattr(socket, "getaddrinfo", unresolvable)
+    _fake_dns(monkeypatch, socket.gaierror)
     check_destination("https://hooks.slack.test/T/B/x")
 
 
@@ -61,3 +81,11 @@ def test_plain_http_and_other_schemes_are_refused():
 def test_allow_private_lets_an_internal_proxy_through(monkeypatch):
     monkeypatch.setenv("TDN_HOOKS_ALLOW_PRIVATE", "1")
     check_destination("http://127.0.0.1:9000/hook")
+
+
+@pytest.mark.parametrize("answer", [["10.0.0.5"], ["8.8.8.8"], socket.gaierror])
+def test_localhost_still_resolves_while_names_are_faked(monkeypatch, answer):
+    """Regression: a blanket fake answer broke the Postgres teardown, which connects to localhost."""
+    _fake_dns(monkeypatch, answer)
+    infos = socket.getaddrinfo("localhost", 5432, proto=socket.IPPROTO_TCP)
+    assert all(ipaddress.ip_address(i[4][0]).is_loopback for i in infos)
