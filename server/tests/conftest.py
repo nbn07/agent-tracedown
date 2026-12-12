@@ -64,16 +64,26 @@ def chdb_client():
 
 
 @pytest.fixture(autouse=True)
-def _reserved_names_never_resolve(monkeypatch):
-    """Names under .test, .example and .invalid never resolve (RFC 2606). Some resolvers answer
-    anyway (a CI runner returned 127.0.0.2), and then the hook URL check, which refuses private
-    and loopback addresses, failed tests that use made-up hosts such as hooks.slack.test."""
+def _host_names_resolve_to_a_public_address(monkeypatch):
+    """Tests never depend on real DNS. Every host name (except localhost) resolves to one public
+    address, so the hook URL check, which refuses private and loopback addresses, gives the same
+    answer on every machine. Without this, CI failed at random when a runner's resolver answered
+    127.0.0.2 for api.github.com, the default GitHub hook host. Nothing connects to the address;
+    hook deliveries go to a test sink. IP literals and localhost still use the real resolver."""
+    import ipaddress
     import socket
     real = socket.getaddrinfo
 
-    def getaddrinfo(host, *args, **kwargs):
-        if isinstance(host, str) and host.rstrip(".").lower().endswith((".test", ".example", ".invalid")):
-            raise socket.gaierror(socket.EAI_NONAME, "reserved name does not resolve")
-        return real(host, *args, **kwargs)
+    def is_literal(host):
+        try:
+            ipaddress.ip_address(host)
+            return True
+        except ValueError:
+            return False
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        if isinstance(host, str) and not is_literal(host) and host != "localhost" and not host.endswith(".localhost"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", port or 0))]
+        return real(host, port, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)

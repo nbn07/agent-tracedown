@@ -36,9 +36,17 @@ def test_a_public_address_passes(monkeypatch):
     check_destination("https://hooks.example-corp.com/hook")
 
 
-def test_a_name_that_does_not_resolve_passes_for_now():
+def test_a_name_that_does_not_resolve_passes_for_now(monkeypatch):
     """It is checked again at send time."""
+    def unresolvable(host, port, **kw):
+        raise socket.gaierror(socket.EAI_NONAME, "not found")
+    monkeypatch.setattr(socket, "getaddrinfo", unresolvable)
     check_destination("https://hooks.slack.test/T/B/x")
+
+
+def test_by_default_tests_see_names_as_public(monkeypatch):
+    """The conftest fixture makes every host name resolve to a public address."""
+    check_destination("https://api.github.com")
 
 
 def test_plain_http_and_other_schemes_are_refused():
