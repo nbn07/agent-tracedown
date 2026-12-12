@@ -182,10 +182,13 @@ def analyze(spans: List[Dict[str, Any]], blobs: Dict[str, str], judge: Any = _NO
     ranked = sorted(findings, key=lambda f: (-score(f), f.step))
     judged = _ask_judge(run, ranked, score, judge, len(findings))
     if judged is not None:
-        findings.append(judged)
+        if not any(f is judged for f in findings):
+            findings.append(judged)
         if judged.confidence > 0:
             root_causes.add(judged.id)
         ranked = sorted(findings, key=lambda f: (-score(f), f.step))
+        if getattr(judged, "pinned", False):  # judge-alone and rerank modes: the judge's pick comes first
+            ranked = [judged] + [f for f in ranked if f is not judged]
     out = [dict(f.as_dict(), score=round(score(f), 3), root_cause=f.id in root_causes) for f in ranked]
     report = {
         "trace_id": run.root["trace_id"],
@@ -254,16 +257,36 @@ def _ask_judge(run: RunView, ranked: List[Finding], score, judge: Any, n: int) -
     from . import judge as J
     fn = J.default_judge() if judge is _NO_JUDGE else judge
     failed = run.root["status"]["code"] == "ERROR" or run.root["attributes"].get("tdn.run.outcome") == "failure"
-    if fn is None or not failed or (ranked and score(ranked[0]) >= J.WEAK):
+    if fn is None or not failed:
+        return None  # rules-only runs never read the judge settings, so a typo there cannot break them
+    mode = J.mode()
+    if mode == "gate" and ranked and score(ranked[0]) >= J.weak():
         return None
     cands = [dict(f.as_dict()) for f in ranked]
+    top3: List[Finding] = []  # rerank: the rules' first three distinct steps
+    for f in ranked:
+        if f.step not in [g.step for g in top3]:
+            top3.append(f)
+        if len(top3) == 3:
+            break
+    if mode == "rerank" and not top3:
+        return None  # nothing to choose from: the rules' (empty) verdict stands
     try:
-        verdict = J.parse(fn(J.build_prompt(run, cands)))
+        prompt = {"gate": lambda: J.build_prompt(run, cands), "alone": lambda: J.build_prompt_alone(run),
+                  "rerank": lambda: J.build_prompt_rerank(run, [dict(f.as_dict()) for f in top3])}[mode]()
+        verdict = J.parse(fn(prompt))
     except Exception as exc:  # noqa: BLE001 - the judge is optional; rules still answer
         return Finding("other", f"LLM judge unavailable: {type(exc).__name__}", run.root["span_id"], 0, 0.0,
                        "llm_judge", [str(exc)[:200]])
     if verdict is None:
         return None
+    if mode == "rerank":  # keep the chosen rule finding; an answer outside the three is rejected
+        chosen = next((f for f in top3 if f.step == verdict["step"]), None)
+        if chosen is not None:
+            chosen.pinned = True
+            chosen.evidence.append(f"LLM judge picked this step from the rules' top three: "
+                                   f"{verdict.get('explanation', '')[:200]}")
+        return chosen
     span = next((s for s in run.spans if run.step(s) == verdict["step"]), None)
     if span is None:
         return None
@@ -289,6 +312,7 @@ def _ask_judge(run: RunView, ranked: List[Finding], score, judge: Any, n: int) -
     if origin is not None:
         f.evidence.insert(0, f"plan first proposed at step {origin}; carried out at step {verdict['step']}")
     f.id = f"f{n + 1}"
+    f.pinned = mode == "alone"  # judge alone: its answer is the verdict
     return f
 
 
