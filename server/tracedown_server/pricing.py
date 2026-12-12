@@ -29,7 +29,7 @@ reports cache tokens separately) and all input including cache hits for OpenAI a
 (their APIs count cached tokens inside the prompt). Cache tokens are read from
 ``gen_ai.usage.cache_read.input_tokens`` / ``gen_ai.usage.cache_creation.input_tokens``.
 
-Sources, checked 2026-10-31 (list prices, standard tier; check them for your account and
+Sources, checked 2026-12-12 (list prices, standard tier; check them for your account and
 override anything that differs):
 
 * Anthropic: https://platform.claude.com/docs/en/about-claude/pricing
@@ -47,7 +47,7 @@ import os
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-PRICES_CHECKED = "2026-10-31"
+PRICES_CHECKED = "2026-12-12"
 
 
 def _a(inp, out, w5, w1h, read, **extra):
@@ -102,8 +102,10 @@ DEFAULT_PRICES: Dict[str, Dict[str, Any]] = {
     "gpt-4.1": _o(2, 0.50, 8),
     "gpt-4.1-mini": _o(0.40, 0.10, 1.60),
     "gpt-4.1-nano": _o(0.10, 0.025, 0.40),
+    "gpt-4": {"input": 30, "output": 60},  # https://developers.openai.com/api/docs/models/gpt-4 (no cached input price)
     "gpt-4o": _o(2.50, 1.25, 10),
     "gpt-4o-mini": _o(0.15, 0.075, 0.60),
+    "o1": _o(15, 7.5, 60),  # https://developers.openai.com/api/docs/models/o1
     "o3": _o(2, 0.50, 8),
     "o3-mini": _o(1.10, 0.55, 4.40),
     "o4-mini": _o(1.10, 0.275, 4.40),
@@ -119,6 +121,9 @@ DEFAULT_PRICES: Dict[str, Dict[str, Any]] = {
     "gemini-3-flash-preview": _o(0.50, 0.05, 3),
     "gemini-2.5-pro": _o(1.25, 0.125, 10, tiers=[{"above": 200_000, "input": 2.5, "cache_read": 0.25, "output": 15}]),
     "gemini-2.5-flash": _o(0.30, 0.03, 2.50),
+    "gemini-2.5-flash-lite": _o(0.10, 0.01, 0.40),  # https://ai.google.dev/gemini-api/docs/pricing#gemini-2.5-flash-lite
+    # gemini-2.0-flash and gemini-2.0-flash-lite are shut down (2026-06-01) and no longer
+    # listed on Google's pricing page, so they stay out: we never guess.
 }
 
 PRICE_FIELDS = ("input", "output", "cache_read", "cache_write", "cache_write_1h")
