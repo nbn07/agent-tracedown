@@ -43,9 +43,32 @@ def test_lenient_model_names(name, expected):
     assert pricing.price_for(P, name) is P[expected]
 
 
-@pytest.mark.parametrize("name", ["gpt-5.6-terra", "claude-sonnet-4-9", "my-finetune", "", None, "gpt-4", "o1"])
+@pytest.mark.parametrize("name", ["gpt-5.6-terra", "claude-sonnet-4-9", "my-finetune", "", None])
 def test_unknown_models_are_not_guessed(name):
     assert pricing.price_for(P, name) is None
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("o1", {"input": 15, "cache_read": 7.5, "output": 60}),
+    ("gpt-4", {"input": 30, "output": 60}),
+    ("gemini-2.5-flash-lite", {"input": 0.10, "cache_read": 0.01, "output": 0.40}),
+])
+def test_prices_verified_on_official_pages(name, expected):
+    assert P[name] == expected
+
+
+@pytest.mark.parametrize("name", ["gemini-2.0-flash", "gemini-2.0-flash-lite"])
+def test_shut_down_models_without_a_listed_price_stay_out(name):
+    assert pricing.price_for(P, name) is None
+
+
+def test_flash_lite_is_not_priced_as_flash():
+    assert pricing.price_for(P, "gemini-2.5-flash-lite") is P["gemini-2.5-flash-lite"]
+
+
+def test_o1_cached_input():
+    call = {"model": "o1", "input_tokens": 1_000_000, "output_tokens": 0, "cache_read_tokens": 200_000}
+    assert pricing.call_cost(call, P)[0] == pytest.approx((800_000 * 15 + 200_000 * 7.5) / 1e6)
 
 
 def test_variant_falls_back_to_base_model():
