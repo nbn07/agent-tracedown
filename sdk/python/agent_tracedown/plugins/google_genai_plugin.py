@@ -4,6 +4,9 @@
 
 Wraps ``client.models.generate_content``; duck-typed, so the google-genai package
 is not imported (the SDK stays importable without it).
+
+Not covered: ``client.models.generate_content_stream`` and the async ``client.aio``
+API are not wrapped, so those calls are not recorded.
 """
 from __future__ import annotations
 
@@ -25,14 +28,29 @@ class GoogleGenAIPlugin(Plugin):
         provider = self.provider
 
         def generate_content(*args: Any, **kwargs: Any) -> Any:
-            contents = _jsonable(kwargs.get("contents"))
+            config = kwargs.get("config")
             model = kwargs.get("model", "unknown")
+            system = _jsonable(_config_get(config, "system_instruction"))
+            temperature = _config_get(config, "temperature")
+            prompt = {"contents": _jsonable(kwargs.get("contents"))}
+            if system is not None:
+                prompt["system_instruction"] = system
 
-            def call(prompt, model, **_):
-                kw = dict(kwargs, model=model, contents=prompt)
+            def call(prompt, model, temperature=None, **_):
+                contents = prompt["contents"] if isinstance(prompt, dict) and "contents" in prompt else prompt
+                kw = dict(kwargs, model=model, contents=contents)
+                changes = {}
+                if temperature is not None and temperature != _config_get(config, "temperature"):
+                    changes["temperature"] = temperature
+                now_system = prompt.get("system_instruction") if isinstance(prompt, dict) else None
+                if now_system != system:
+                    changes["system_instruction"] = now_system
+                if changes:
+                    kw["config"] = _config_with(config, **changes)
                 return _normalize(original(*args, **kw))
 
-            return tracer.llm_call(call, prompt=contents, model=model, provider=provider)
+            return tracer.llm_call(call, prompt=prompt, model=model, provider=provider,
+                                   temperature=temperature)
 
         models._abx_original = original
         models.generate_content = generate_content
@@ -54,6 +72,24 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _jsonable(v) for k, v in value.items()}
     return value
+
+
+def _config_get(config: Any, name: str) -> Any:
+    """Read a field from a GenerateContentConfig object or a plain dict config."""
+    if config is None:
+        return None
+    if isinstance(config, dict):
+        return config.get(name)
+    return getattr(config, name, None)
+
+
+def _config_with(config: Any, **changes: Any) -> Any:
+    """A copy of ``config`` with ``changes`` applied, leaving the caller's object alone."""
+    if config is None:
+        return dict(changes)
+    if isinstance(config, dict):
+        return dict(config, **changes)
+    return config.model_copy(update=changes)
 
 
 def _normalize(resp: Any) -> Any:

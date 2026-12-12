@@ -27,6 +27,7 @@ tdn.init(project="support-bot", endpoint="http://127.0.0.1:7070")
 | Semantic Kernel | `tdn_sk.instrument(kernel)` |
 | LlamaIndex | `tdn_li.instrument()` |
 | OpenAI and Anthropic clients | `tdn.plugins.instrument("openai", client)` |
+| Google Gen AI SDK (Gemini) | `tdn.plugins.instrument("google-genai", client)` |
 | Vercel AI SDK (TypeScript) | `generateText({ model: traceModel(model), tools: traceTools(tools) })` |
 | OpenAI Agents SDK (TypeScript) | `await instrument()` from `agent-tracedown/openai-agents` |
 
