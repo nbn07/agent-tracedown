@@ -325,3 +325,69 @@ def test_traced_run_records_async_call(mem):
     root = _root(mem.spans)
     assert json.loads(mem.blobs[root["input_digest"]]) == "hello"
     assert json.loads(mem.blobs[root["output_digest"]]) == "HELLO"
+
+
+def test_traced_run_skips_self(mem):
+    class Bot:
+        @tdn.traced_run("Bot")
+        def answer(self, question):
+            return question.upper()
+
+    bot = Bot()
+    assert bot.answer("hello") == "HELLO"
+    assert Bot.answer(self=bot, question="again") == "AGAIN"
+    assert [json.loads(mem.blobs[span["input_digest"]]) for span in mem.spans] == ["hello", "again"]
+
+
+def test_traced_run_skips_cls(mem):
+    class Bot:
+        @classmethod
+        @tdn.traced_run("Bot")
+        def answer(cls, question):
+            return question.upper()
+
+    assert Bot.answer("hello") == "HELLO"
+    assert json.loads(mem.blobs[_root(mem.spans)["input_digest"]]) == "hello"
+
+
+def test_traced_run_records_async_method_keyword_input(mem):
+    class Bot:
+        @tdn.traced_run("Bot")
+        async def answer(self, *, question):
+            return question.upper()
+
+    assert asyncio.run(Bot().answer(question="hello")) == "HELLO"
+    assert json.loads(mem.blobs[_root(mem.spans)["input_digest"]]) == "hello"
+
+
+def test_traced_run_method_without_input(mem):
+    class Bot:
+        @tdn.traced_run("Bot")
+        def status(self):
+            return "ready"
+
+    assert Bot().status() == "ready"
+    assert _root(mem.spans)["input_digest"] is None
+
+
+def test_traced_run_preserves_keyword_order_for_plain_functions(mem):
+    @tdn.traced_run("Bot")
+    def answer(language, question):
+        return f"{language}: {question}"
+
+    assert answer(question="hello", language="en") == "en: hello"
+    assert json.loads(mem.blobs[_root(mem.spans)["input_digest"]]) == "hello"
+
+
+def test_traced_run_falls_back_for_uninspectable_callable(mem):
+    class Bot:
+        @property
+        def __signature__(self):
+            raise RuntimeError("signature unavailable")
+
+        def __call__(self, question):
+            return question.upper()
+
+    answer = tdn.traced_run("Bot")(Bot())
+    assert answer(question="hello") == "HELLO"
+    assert json.loads(mem.blobs[_root(mem.spans)["input_digest"]]) == "hello"

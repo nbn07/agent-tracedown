@@ -277,13 +277,26 @@ def traced_run(name: str, **attrs: Any) -> Callable:
     """Decorate a function so each call is recorded as a run.
 
     The first positional argument (or, when called by keyword, the first keyword
-    argument) is recorded as the run input. The returned value is recorded as
-    the run output. Exceptions are recorded by :func:`run` and re-raised.
+    argument) is recorded as the run input, skipping a leading ``self`` or ``cls``.
+    The returned value is recorded as the run output. Exceptions are recorded by
+    :func:`run` and re-raised.
     """
     def decorate(func: Callable) -> Callable:
+        try:
+            first = next(iter(inspect.signature(func).parameters.values()), None)
+        except Exception:  # Some callables have no usable signature. Tracing must not prevent the call.
+            first = None
+        receiver = None
+        if (first is not None and first.name in ("self", "cls")
+                and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD)):
+            receiver = first.name
+
         def get_input(args: tuple, kwargs: Dict[str, Any]) -> Any:
-            if args:
-                return args[0]
+            index = 1 if receiver else 0
+            if len(args) > index:
+                return args[index]
+            if receiver and not args:  # An unbound method called with an explicit receiver keyword.
+                return next((value for key, value in kwargs.items() if key != receiver), None)
             return next(iter(kwargs.values()), None)
 
         if inspect.iscoroutinefunction(func):
