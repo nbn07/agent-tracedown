@@ -24,7 +24,8 @@ There is one-line instrumentation for LangGraph, the OpenAI Agents SDK, the Clau
 For a single-function agent, use `@tdn.traced_run(name)` instead of opening the
 run context yourself. The decorator records the first argument as input, the
 return value as output, and re-raises exceptions after marking the run failed.
-It supports both synchronous and asynchronous functions.
+It supports both synchronous and asynchronous functions. On methods, it skips
+a leading `self` or `cls`. Place `@classmethod` above `@tdn.traced_run(...)`.
 
 ```python
 @tdn.traced_run("CalendarAssistant")
