@@ -37,6 +37,24 @@ def answer(question):
 
 The newer ones, briefly. Each records agents, model calls (with token usage and cost where the framework reports it) and tool calls, and marks the step where a failure happened.
 
+**Hexagon Connected Runner** (Python 3.10+). A failed check can leave a
+useful receipt even if the viewer disconnected. On the control plane host,
+install the [optional Python SDK 0.2.0](https://github.com/NexusFox88/Hexagon/releases/tag/sdk-v0.2.0)
+and initialize Tracedown as usual.
+
+```python
+from agent_tracedown.integrations import hexagon
+
+trace_id = hexagon.trace_run(run_id)
+```
+
+For offline inspection, pass `view.read(run_id)` from an open SDK
+`SQLiteTimeline` to `hexagon.trace_events`. Each import creates a new trace.
+An incomplete history, an unresolved action or a read error returns `None`.
+The adapter groups queue, review and receipt events by action ID. It exports
+operation names and outcomes only. Span times reflect the import. There are no
+arguments or outputs to replay, and importing never starts the device.
+
 **Claude Agent SDK** (`pip install "agent-tracedown[claude-agent-sdk]"`). Wrap the message stream; messages pass through unchanged. Subagents started with the Task tool nest under their own agent span, and the run's cost comes from `ResultMessage.total_cost_usd`.
 
 ```python
